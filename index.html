@@ -148,10 +148,11 @@ html{-webkit-text-size-adjust:100%}
   body{font-size:16px}
   #app{flex-direction:column;background:var(--cream)}
   #side{width:100%;flex:0 0 auto;height:auto;position:sticky;top:0;z-index:20;flex-direction:row;align-items:center;gap:6px;padding:6px 8px;overflow:hidden}
-  #side .brand{border:0;margin:0;padding:0 8px 0 2px;display:flex;align-items:center;gap:8px;flex:0 0 auto}
-  #side .brand .t{font-size:15px;line-height:1.05;text-align:left}
-  #side .brand .s,#side .foot{display:none}
-  #side .brand img,#side .brand img.applogo{width:40px;height:40px;max-width:40px;max-height:40px;margin:0;border-radius:10px}
+  #side .brand{border:0;margin:0;padding:0 8px 0 2px;display:grid;grid-template-columns:auto auto;grid-template-rows:auto auto;align-items:center;column-gap:8px;flex:0 0 auto}
+  #side .brand .t{font-size:15px;line-height:1.05;text-align:left;grid-column:2;grid-row:1}
+  #side .brand .s{display:block;grid-column:2;grid-row:2;font-size:9px;letter-spacing:1.4px;text-transform:uppercase;color:var(--gold-l);margin-top:0;line-height:1.2;white-space:nowrap;text-align:left}
+  #side .foot{display:none}
+  #side .brand img,#side .brand img.applogo{width:40px;height:40px;max-width:40px;max-height:40px;margin:0;border-radius:10px;grid-column:1;grid-row:1 / span 2}
   #side nav{display:flex;flex:1;min-width:0;gap:2px}
   #side nav button{flex:1 1 0;min-width:0;flex-direction:column;justify-content:center;gap:1px;text-align:center;font-size:12.5px;padding:6px 2px;margin:0;min-height:52px;position:relative;border-radius:10px}
   #side nav button.on{box-shadow:inset 0 -3px 0 var(--gold)}
@@ -677,8 +678,24 @@ function nowStamp(){ return new Date().toISOString(); }
 function toast(msg, ms = 2800){ const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms); }
 function phoneWA(p){ let d = String(p || '').replace(/\D/g, ''); if(d.startsWith('00')) d = d.slice(2); if(d.length === 9) d = '51' + d; return d; }
 function downloadBlob(blob, name){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
-/* ---------- tableta Android (Chrome): sin API de carpetas; las copias se comparten con la hoja «Compartir» (Drive, WhatsApp…) ---------- */
-const TABLET_MODE = typeof window.showDirectoryPicker !== 'function' && ((navigator.maxTouchPoints || 0) > 0 || /Android|iPad|iPhone/i.test(navigator.userAgent || ''));
+/* ---------- tableta Android (Chrome): sin API de carpetas; las copias se comparten con la hoja «Compartir» (Drive, WhatsApp…) ----------
+   Algunas tabletas (p. ej. Samsung) envían un user-agent de PC («X11; Linux x86_64») y pueden exponer showDirectoryPicker.
+   Un Windows normal, también un portátil táctil con ratón o panel táctil, se queda en modo PC. */
+function isAndroidOrTablet(){
+  try{
+    const uad = navigator.userAgentData;
+    if(uad && (uad.platform === 'Android' || uad.mobile)) return true;
+  }catch(e){}
+  const ua = navigator.userAgent || '';
+  if(/Android/i.test(ua)) return true;
+  const touch = (navigator.maxTouchPoints || 0) > 0;
+  let fine = false;
+  try{ fine = !!(window.matchMedia && window.matchMedia('(any-pointer: fine)').matches); }catch(e){}
+  if(touch && !fine) return true;                 // solo táctil (sin ratón ni panel)
+  if(touch && /Linux.*x86/i.test(ua)) return true; // Chrome «sitio de escritorio» en tableta Samsung
+  return false;
+}
+const TABLET_MODE = isAndroidOrTablet();
 const DEVICE = TABLET_MODE ? 'tablet' : 'PC';
 function canShareFile(f){ try{ return !!(navigator.share && navigator.canShare && navigator.canShare({files: [f]})); }catch(e){ return false; } }
 async function shareFile(f, title, text){ try{ await navigator.share({files: [f], title, text}); return 'ok'; }catch(e){ return e && e.name === 'AbortError' ? 'cancel' : 'fail'; } }
@@ -1622,7 +1639,7 @@ function vConfig(){
     <p class="small muted">Código de recuperación creado el ${META && META.rec ? fdate(META.rec.creado.slice(0, 10)) : '—'}. Para cambiar la contraseña necesitas tu código de recuperación, que es siempre el mismo.</p></div>
   <div class="card"><h2>Copias de seguridad</h2><p class="muted small">Última copia: <b>${c.lastBackup ? fdate(c.lastBackup) : 'nunca'}</b>. Las copias van cifradas: solo se abren con tu contraseña.</p>
     <label class="f"><span>Copia automática cada (días)</span><input id="c_backupDias" type="number" min="1" value="${c.backupDias}" style="max-width:120px"></label>
-    <div class="row"><button class="btn" onclick="backupNow(true)">${TABLET_MODE && canShareFile(new File(['x'], 'a.txt', {type: 'text/plain'})) ? '☁ Guardar copia en Google Drive' : '💾 Hacer copia ahora'}</button><button class="btn ghost" onclick="restoreFlow(false)">↩ Restaurar copia</button>${window.showDirectoryPicker ? '<button class="btn ghost" onclick="chooseBackupDir()">📁 Elegir carpeta para copias automáticas</button>' : ''}</div>
+    <div class="row"><button class="btn" onclick="backupNow(true)">${TABLET_MODE && canShareFile(new File(['x'], 'a.txt', {type: 'text/plain'})) ? '☁ Guardar copia en Google Drive' : '💾 Hacer copia ahora'}</button><button class="btn ghost" onclick="restoreFlow(false)">↩ Restaurar copia</button>${FS_OK ? '<button class="btn ghost" onclick="chooseBackupDir()">📁 Elegir carpeta para copias automáticas</button>' : ''}</div>
     <p class="hint" id="bdir">${TABLET_MODE ? 'Pulsa el botón, elige «Drive» en la lista y pulsa «Guardar». Hazlo una vez por semana.' : ''}</p></div></div>
   ${TABLET_MODE ? '' : `<div class="card"><h2>Carpeta de tus datos</h2>${FS_OK ? `<p class="muted small">Después de cada cambio, el sistema guarda tus datos (cifrados) en el archivo <b>«${DATA_FILE}»</b> dentro de la carpeta que elijas. Si se borran los datos del navegador o cambias de navegador, solo tienes que abrir esa carpeta otra vez. Copia la carpeta en una memoria USB de vez en cuando.</p>
     <p>${DATA_DIR ? `Carpeta elegida: <b>${esc(DATA_DIR.name)}</b> · ${FOLDER_STATE === 'ok' ? '<span class="badge b-ok">Guardando ✔</span>' + (LAST_FOLDER_SAVE ? ' <span class="small muted">último guardado: ' + esc(fstamp(LAST_FOLDER_SAVE)) + '</span>' : '') : '<span class="badge b-bad">Falta permiso</span>'}` : '<span class="badge b-warn">Sin carpeta: tus datos solo están dentro del navegador</span>'}</p>
@@ -1677,7 +1694,7 @@ async function fetchRate(timeoutMs){
 
 /* ---------- datos en una carpeta elegida por ella (File System Access API: Chrome / Edge) ---------- */
 const DATA_FILE = 'Mis_datos_Gestion_Alquileres.json';
-const FS_OK = typeof window.showDirectoryPicker === 'function';
+const FS_OK = !TABLET_MODE && typeof window.showDirectoryPicker === 'function';
 let DATA_DIR = null;            // carpeta elegida (se recuerda en IndexedDB)
 let FOLDER_STATE = 'none';      // none | ok | permiso | error
 let LAST_FOLDER_SAVE = '';

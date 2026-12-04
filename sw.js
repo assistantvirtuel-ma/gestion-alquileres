@@ -1,6 +1,6 @@
 /* Gestión de Alquileres – service worker: guarda la app en la tableta para abrirla SIN internet.
    Solo toca archivos de este mismo sitio. El tipo de cambio (open.er-api.com, jsDelivr) NUNCA se intercepta ni se guarda. */
-const VERSION = '2ff37ae512';
+const VERSION = '1aa5c0e062';
 const CACHE = 'alquileres-' + VERSION;
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-192.png', './icon-maskable-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, {cache: 'reload'})))).then(() => self.skipWaiting())); });
