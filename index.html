@@ -1154,12 +1154,7 @@ function backupShareName(){ return 'Copia_Alquileres_' + todayISO() + '.txt'; } 
 async function markBackup(){ db.config.lastBackup = todayISO(); await saveDB(); }
 async function backupNow(interactive){
   const data = await backupPayload();
-  if(interactive && window.showSaveFilePicker){
-    try{
-      const h = await showSaveFilePicker({suggestedName: backupName(), types: [{description: 'Copia de seguridad', accept: {'application/json': ['.json']}}]});
-      const w = await h.createWritable(); await w.write(data); await w.close(); await markBackup(); toast('Copia de seguridad guardada ✔'); render(); return;
-    }catch(e){ if(e.name === 'AbortError') return; console.warn(e); }
-  }
+  // En la tableta NUNCA se usa showSaveFilePicker (Chrome Android lo tiene y abre el diálogo «GUARDAR» de la PC).
   if(interactive && TABLET_MODE){
     const f = new File([data], backupShareName(), {type: 'text/plain'});
     if(canShareFile(f)){
@@ -1167,8 +1162,16 @@ async function backupNow(interactive){
       if(r === 'cancel') return;
       if(r === 'ok'){ await markBackup(); toast('Copia lista ✔ Si elegiste «Drive» y pulsaste «Guardar», ya está a salvo.', 5000); render(); return; }
     }
+    downloadBlob(new Blob([data], {type: 'application/json'}), backupName()); await markBackup(); toast('Copia descargada en tu carpeta de Descargas ✔ Guárdala también en tu Google Drive.', 5000); render();
+    return;
   }
-  downloadBlob(new Blob([data], {type: 'application/json'}), backupName()); await markBackup(); toast('Copia descargada en tu carpeta de Descargas ✔' + (TABLET_MODE ? ' Guárdala también en tu Google Drive.' : ''), TABLET_MODE ? 5000 : 2800); render();
+  if(interactive && window.showSaveFilePicker){
+    try{
+      const h = await showSaveFilePicker({suggestedName: backupName(), types: [{description: 'Copia de seguridad', accept: {'application/json': ['.json']}}]});
+      const w = await h.createWritable(); await w.write(data); await w.close(); await markBackup(); toast('Copia de seguridad guardada ✔'); render(); return;
+    }catch(e){ if(e.name === 'AbortError') return; console.warn(e); }
+  }
+  downloadBlob(new Blob([data], {type: 'application/json'}), backupName()); await markBackup(); toast('Copia descargada en tu carpeta de Descargas ✔'); render();
 }
 async function maybeAutoBackup(){
   const days = +db.config.backupDias || 7; const last = db.config.lastBackup;
@@ -1185,7 +1188,7 @@ async function maybeAutoBackup(){
   downloadBlob(new Blob([data], {type: 'application/json'}), backupName()); await markBackup(); toast('Copia de seguridad semanal descargada (carpeta Descargas) ✔', 4500);
 }
 async function chooseBackupDir(){
-  if(!window.showDirectoryPicker) return toast('Tu navegador no permite elegir carpeta; las copias irán a Descargas.');
+  if(TABLET_MODE || !window.showDirectoryPicker) return toast('Tu navegador no permite elegir carpeta; las copias irán a Descargas.');
   try{ const d = await showDirectoryPicker({mode: 'readwrite'}); await kvSet('backupDir', d); toast('Carpeta de copias elegida: ' + d.name); render(); }catch(e){ if(e.name !== 'AbortError') toast('No se pudo elegir la carpeta.'); }
 }
 function pickFile(accept){ return new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => res(i.files[0] || null); i.click(); }); }
