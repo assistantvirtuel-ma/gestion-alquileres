@@ -1034,7 +1034,7 @@ function screenCode(code, onDone, _unused, inModal){
       <button class="btn" id="rc_copy">📋 Copiar código</button>
       <button class="btn" id="rc_mail">✉️ Enviar a mi correo</button>
       <button class="btn" id="rc_pdf">⬇ Descargar en PDF</button>
-      ${(TABLET_MODE && canShareFile(new File(['x'], 'a.pdf', {type: 'application/pdf'}))) ? '<button class="btn gold" id="rc_drive">☁ Guardar PDF en Google Drive</button>' : ''}
+      ${TABLET_MODE ? '<button class="btn gold" id="rc_drive">☁ Guardar PDF en Google Drive</button>' : ''}
     </div>
     <p class="small muted" style="text-align:center;margin:6px 0 0">¿Usas Gmail en la web? <a id="rc_gmail" href="${gmailRecURL(code)}" target="_blank" rel="noopener">Abrir en Gmail</a> · Asunto: «${esc(REC_SUBJECT)}»</p>
     <ol class="small" style="text-align:left;margin:10px 0 6px 18px;padding:0">${REC_STEPS.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
@@ -1152,19 +1152,97 @@ async function backupPayload(){ await saveDB(); const vault = await kvGet('vault
 function backupName(){ return 'Copia_Alquileres_' + todayISO() + '.json'; }
 function backupShareName(){ return 'Copia_Alquileres_' + todayISO() + '.txt'; }   // Chrome (Android) solo deja compartir texto plano, no .json
 async function markBackup(){ db.config.lastBackup = todayISO(); await saveDB(); }
+function describeShareError(e){
+  if(!e) return 'error desconocido';
+  const name = e.name || '';
+  const msg = (e.message || String(e)).trim();
+  return name && msg && msg !== name ? name + ' ' + msg : (name || msg);
+}
+/* Modal de dos pasos: se prepara el archivo (con awaits) y LUEGO, en un clic nuevo, se llama
+   navigator.share como primera instrucción, para no perder la activación del usuario. */
+function offerTabletShare(opts){
+  const files = opts.files || [];
+  const log = [];
+  let chosen = null;
+  for(const f of files){
+    let ok = false;
+    try{ ok = !!(navigator.share && (!navigator.canShare || navigator.canShare({files: [f]}))); }
+    catch(e){ log.push('canShare error: ' + (e && (e.name || e.message))); ok = false; }
+    const line = (f.name || '') + ' type="' + f.type + '" canShare=' + ok;
+    log.push(line);
+    console.info('[compartir]', line);
+    if(ok && !chosen) chosen = f;
+  }
+  if(!chosen && navigator.share && files[0]) chosen = files[0];
+  window.__shareLog = log;
+  const diag = [];
+  if(!window.isSecureContext) diag.push('contexto no seguro');
+  diag.push(location.protocol);
+  try{ if(window.matchMedia && matchMedia('(display-mode: standalone)').matches) diag.push('app instalada'); }catch(e){}
+  const showErr = reason => {
+    const el = $('#sh_err'); if(!el) return;
+    el.style.display = '';
+    el.textContent = 'Este navegador no deja compartir archivos (motivo: ' + reason + ').' +
+      (diag.length ? ' (' + diag.join(' · ') + ')' : '') +
+      ' Puedes usar «Descargar en la tablet» y luego subir el archivo a Drive.';
+    if($('#sh_log')) $('#sh_log').textContent = log.join(' · ');
+  };
+  modal(opts.title, `<p>${opts.blurb}</p>
+    <div class="err" id="sh_err" style="display:none;text-align:left;margin:8px 0"></div>
+    <button class="btn big gold" id="sh_go" style="width:100%;justify-content:center">☁ Enviar a Google Drive</button>
+    <button class="lnk" id="sh_dl" style="margin-top:8px">Descargar en la tablet</button>
+    <p class="small muted" id="sh_log" style="text-align:left;margin-top:10px"></p>`, []);
+  if(!navigator.share) showErr('navigator.share no está disponible' + (!window.isSecureContext ? ' (la página no es segura)' : ''));
+  else if(!chosen) showErr('ningún tipo de archivo se puede compartir (canShare es falso)');
+  $('#sh_go').onclick = ev => {
+    if(ev) ev.preventDefault();
+    window.__shareStartedSync = false;
+    window.__shareActivation = !!(navigator.userActivation && navigator.userActivation.isActive);
+    if(!navigator.share){ showErr('navigator.share no está disponible'); return; }
+    if(!chosen){ showErr('ningún tipo de archivo se puede compartir (canShare es falso). ' + log.join('; ')); return; }
+    console.info('[compartir] enviando', chosen.name, chosen.type || '(sin tipo)');
+    let p;
+    try{
+      p = navigator.share({files: [chosen], title: opts.shareTitle, text: opts.shareText});
+      window.__shareStartedSync = true;   // share() se invocó en el mismo turno del clic, sin await previo
+    }catch(e){ showErr(describeShareError(e)); return; }
+    Promise.resolve(p).then(async () => {
+      if(opts.onOk) await opts.onOk();
+      closeModal();
+      toast(opts.okToast, 5000);
+    }).catch(e => {
+      if(e && e.name === 'AbortError') return;
+      showErr(describeShareError(e));
+    });
+  };
+  $('#sh_dl').onclick = ev => {
+    if(ev) ev.preventDefault();
+    downloadBlob(opts.downloadBlob, opts.downloadName);
+    Promise.resolve(opts.onOk && opts.onOk()).then(() => { closeModal(); toast('Archivo descargado en tu carpeta de Descargas ✔', 5000); });
+  };
+}
 async function backupNow(interactive){
-  const data = await backupPayload();
-  // En la tableta NUNCA se usa showSaveFilePicker (Chrome Android lo tiene y abre el diálogo «GUARDAR» de la PC).
   if(interactive && TABLET_MODE){
-    const f = new File([data], backupShareName(), {type: 'text/plain'});
-    if(canShareFile(f)){
-      const r = await shareFile(f, 'Copia de seguridad – Gestión de Alquileres', 'Copia cifrada de mis datos. Guárdala en Google Drive.');
-      if(r === 'cancel') return;
-      if(r === 'ok'){ await markBackup(); toast('Copia lista ✔ Si elegiste «Drive» y pulsaste «Guardar», ya está a salvo.', 5000); render(); return; }
-    }
-    downloadBlob(new Blob([data], {type: 'application/json'}), backupName()); await markBackup(); toast('Copia descargada en tu carpeta de Descargas ✔ Guárdala también en tu Google Drive.', 5000); render();
+    toast('Preparando tu copia…', 2000);
+    const data = await backupPayload();
+    offerTabletShare({
+      title: 'Tu copia está lista',
+      blurb: 'Pulsa <b>«Enviar a Google Drive»</b> y, en la lista, elige <b>Drive</b> y luego <b>Guardar</b>.',
+      files: [
+        new File([data], backupShareName(), {type: 'text/plain'}),
+        new File([data], backupName(), {type: 'application/json'}),
+        new File([data], backupShareName(), {type: ''})
+      ],
+      shareTitle: 'Copia de seguridad – Gestión de Alquileres',
+      shareText: 'Copia cifrada de mis datos. Guárdala en Google Drive.',
+      downloadName: backupName(),
+      downloadBlob: new Blob([data], {type: 'application/json'}),
+      okToast: 'Copia lista ✔ Si elegiste «Drive» y pulsaste «Guardar», ya está a salvo.',
+      onOk: async () => { await markBackup(); render(); }
+    });
     return;
   }
+  const data = await backupPayload();
   if(interactive && window.showSaveFilePicker){
     try{
       const h = await showSaveFilePicker({suggestedName: backupName(), types: [{description: 'Copia de seguridad', accept: {'application/json': ['.json']}}]});
@@ -2026,12 +2104,18 @@ async function pdfRecCode(code, viaShare){
   doc.setFillColor(...pl); doc.rect(0, 294, 210, 3, 'F');
   const fname = 'Mi_codigo_de_recuperacion_Alquileres.pdf';
   if(viaShare){
-    const f = new File([doc.output('blob')], fname, {type: 'application/pdf'});
-    if(canShareFile(f)){
-      const r = await shareFile(f, 'Mi código de recuperación – Gestión de Alquileres', 'Guárdalo en Google Drive.');
-      if(r === 'cancel') return; if(r === 'ok') return toast('Listo ✔ Si elegiste «Drive» y pulsaste «Guardar», ya está en tu Drive.', 5000);
-    }
-    return outPDF(doc, fname);
+    const blob = doc.output('blob');
+    offerTabletShare({
+      title: 'Tu PDF está listo',
+      blurb: 'Pulsa <b>«Enviar a Google Drive»</b> y, en la lista, elige <b>Drive</b> y luego <b>Guardar</b>.',
+      files: [new File([blob], fname, {type: 'application/pdf'})],
+      shareTitle: 'Mi código de recuperación – Gestión de Alquileres',
+      shareText: 'Guárdalo en Google Drive.',
+      downloadName: fname,
+      downloadBlob: blob,
+      okToast: 'Listo ✔ Si elegiste «Drive» y pulsaste «Guardar», ya está en tu Drive.'
+    });
+    return;
   }
   outPDF(doc, fname);
 }
